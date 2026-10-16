@@ -1,0 +1,275 @@
+#USE ME WHEN RUNNING MULTIPLE LLMs IN THE SAME SERVER
+#Example below: 2x separate instances of Qwen3.8-27B SmoothQuant W8A8 INT8. One on each GPU (2 total)
+#Also allows each to have their own KVWatch + Dashboard.
+#see regular docker-compose.yml for a simpler setup.
+
+services:
+  # ============================================================
+  # Qwen3.8-27B SmoothQuant W8A8 INT8 - Instance 1
+  # GPU 0
+  #
+  # API:       6767 -> 8000
+  # KVWatch:   6768 -> 6768
+  # Dashboard: 6769 -> 6769
+  # ============================================================
+  vllm-int8-0:
+    build:
+      context: .
+      dockerfile: DOCKERFILE
+
+    # change me: update image name if pushing to a registry or building custom
+    image: local/vllm-qwen38-dflash2-kvwatch:latest
+    # change me: adjust container name if running multiple custom clusters
+    container_name: vllm_qwen38_int8_0
+    restart: unless-stopped
+    ipc: host
+
+    ports:
+      - "0.0.0.0:6767:8000"
+      - "0.0.0.0:6768:6768"
+
+    # change me: point to where your model directory is hosted
+    volumes:
+      - /mnt/share/cgil/models:/models:ro
+
+    environment:
+      KVWATCH_HOST: "0.0.0.0"
+      KVWATCH_PORT: "6768"
+      KVWATCH_INTERVAL_SECONDS: "1.0"
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              # change me: adjust GPU index based on your hardware availability
+              device_ids: ["0"]
+              capabilities: [gpu]
+
+    # change me: tune model path, names, memory limits, and args to match your needs
+    command:
+      - /models/Qwen3.8-27B-SmoothQuant-W8A8-INT8
+
+      - --served-model-name
+      - Qwen/Qwen3.8-27B-SmoothQuant-W8A8-INT8
+
+      - --dtype
+      - bfloat16
+
+      - --tensor-parallel-size
+      - "1"
+
+      - --host
+      - "0.0.0.0"
+
+      - --port
+      - "8000"
+
+      - --max-model-len
+      - "262144"
+
+      - --gpu-memory-utilization
+      - "0.97"
+
+      # KVWatch custom scheduler
+      - --scheduler-cls
+      - kvwatch.KVWatchScheduler
+
+      # Qwen reasoning/tool support
+      - --reasoning-parser
+      - qwen3
+
+      - --enable-auto-tool-choice
+
+      - --tool-call-parser
+      - qwen3_coder
+
+      # change me: set your secure API key
+      - --api-key
+      - CHANGEMELOL
+
+      # Prefix cache
+      - --enable-prefix-caching
+
+      # DFlash2 speculative decoding
+      - --speculative-config
+      - '{"method":"dflash","model":"/models/Qwen3.8-27B-DFlash2","num_speculative_tokens":7}'
+
+
+  # ============================================================
+  # KVWatch Dashboard - INT8 GPU 0
+  # ============================================================
+  dashboard-int8-0:
+    build:
+      context: .
+      dockerfile: dashboard.DOCKERFILE
+
+    # change me: update image name if using a remote registry
+    image: local/kvwatch-dashboard-dflash2:latest
+    # change me: match the unique dashboard container name
+    container_name: kvwatch_dashboard_int8_0
+    restart: unless-stopped
+
+    # change me (optional): choose your preferred dashboard port mapping
+    ports:
+      - "0.0.0.0:6769:6769"
+
+    environment:
+      KVWATCH_URL: "http://vllm-int8-0:6768/kv-cache"
+      VLLM_METRICS_URL: "http://vllm-int8-0:8000/metrics"
+      # change me: must match the container_name of vllm-int8-0 above for Docker socket monitoring
+      VLLM_CONTAINER_NAME: "vllm_qwen38_int8_0"
+
+      DASHBOARD_HOST: "0.0.0.0"
+      DASHBOARD_PORT: "6769"
+
+      # change me: must match the GPU device indices assigned to vllm-int8-0 above
+      NVIDIA_VISIBLE_DEVICES: "0"
+      NVIDIA_DRIVER_CAPABILITIES: "utility"
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              # change me: match the device_ids of vllm-int8-0
+              device_ids: ["0"]
+              capabilities: [gpu]
+
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+    depends_on:
+      - vllm-int8-0
+
+
+  # ============================================================
+  # Qwen3.8-27B SmoothQuant W8A8 INT8 - Instance 2
+  # GPU 1
+  #
+  # API:       6777 -> 8000
+  # KVWatch:   6778 -> 6768
+  # Dashboard: 6779 -> 6769
+  # ============================================================
+  vllm-int8-1:
+    # change me: update image name if pushing to a registry or building custom
+    image: local/vllm-qwen38-dflash2-kvwatch:latest
+    # change me: adjust container name if running multiple custom clusters
+    container_name: vllm_qwen38_int8_1
+    restart: unless-stopped
+    ipc: host
+
+    # change me: adjust host ports if port conflicts occur
+    ports:
+      - "0.0.0.0:6777:8000"
+      - "0.0.0.0:6778:6768"
+
+    # change me: point to where your model directory is hosted
+    volumes:
+      - /mnt/share/cgil/models:/models:ro
+
+    environment:
+      KVWATCH_HOST: "0.0.0.0"
+      KVWATCH_PORT: "6768"
+      KVWATCH_INTERVAL_SECONDS: "1.0"
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              # change me: adjust GPU index based on your hardware availability
+              device_ids: ["1"]
+              capabilities: [gpu]
+
+    # change me: tune model path, names, memory limits, and args to match your needs
+    command:
+      - /models/Qwen3.8-27B-SmoothQuant-W8A8-INT8
+
+      - --served-model-name
+      - Qwen/Qwen3.8-27B-SmoothQuant-W8A8-INT8
+
+      - --dtype
+      - bfloat16
+
+      - --tensor-parallel-size
+      - "1"
+
+      - --host
+      - "0.0.0.0"
+
+      - --port
+      - "8000"
+
+      - --max-model-len
+      - "262144"
+
+      - --gpu-memory-utilization
+      - "0.97"
+
+      # KVWatch custom scheduler
+      - --scheduler-cls
+      - kvwatch.KVWatchScheduler
+
+      # Qwen reasoning/tool support
+      - --reasoning-parser
+      - qwen3
+
+      - --enable-auto-tool-choice
+
+      - --tool-call-parser
+      - qwen3_coder
+
+      # change me: set your secure API key
+      - --api-key
+      - CHANGEMELOL
+
+      # Prefix cache
+      - --enable-prefix-caching
+
+      # DFlash2 speculative decoding
+      - --speculative-config
+      - '{"method":"dflash","model":"/models/Qwen3.8-27B-DFlash2","num_speculative_tokens":7}'
+
+
+  # ============================================================
+  # KVWatch Dashboard - INT8 GPU 1
+  # ============================================================
+  dashboard-int8-1:
+    # change me: update image name if using a remote registry
+    image: local/kvwatch-dashboard-dflash2:latest
+    # change me: match the unique dashboard container name
+    container_name: kvwatch_dashboard_int8_1
+    restart: unless-stopped
+
+    # change me (optional): choose your preferred dashboard port mapping
+    ports:
+      - "0.0.0.0:6779:6769"
+
+    environment:
+      KVWATCH_URL: "http://vllm-int8-1:6768/kv-cache"
+      VLLM_METRICS_URL: "http://vllm-int8-1:8000/metrics"
+      # change me: must match the container_name of vllm-int8-1 above for Docker socket monitoring
+      VLLM_CONTAINER_NAME: "vllm_qwen38_int8_1"
+
+      DASHBOARD_HOST: "0.0.0.0"
+      DASHBOARD_PORT: "6769"
+
+      # change me: must match the GPU device indices assigned to vllm-int8-1 above
+      NVIDIA_VISIBLE_DEVICES: "1"
+      NVIDIA_DRIVER_CAPABILITIES: "utility"
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              # change me: match the device_ids of vllm-int8-1
+              device_ids: ["1"]
+              capabilities: [gpu]
+
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+    depends_on:
+      - vllm-int8-1

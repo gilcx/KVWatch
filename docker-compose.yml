@@ -1,0 +1,123 @@
+#Compose that will launch up vLLM + KVWatch scheduler + Dashboard
+#Ensure you set up the volumes to match where you store your models and such
+#look for any change me's in the document: CHANGEME, change me.
+services:
+  vllm:
+    build:
+      context: .
+      dockerfile: DOCKERFILE
+
+    image: local/vllm-qwen38-dflash2-kvwatch:latest
+    container_name: vllm_service_kvwatch_dflash2
+    restart: unless-stopped
+    ipc: host
+
+    ports:
+      # OpenAI-compatible vLLM API
+      - "0.0.0.0:6767:8000"
+
+      # KVWatch HTTP endpoint
+      - "0.0.0.0:6768:6768"
+    #change me
+    volumes:
+      - /mnt/mySSD/cgil/models:/models:ro
+    
+    environment:
+      KVWATCH_HOST: "0.0.0.0"
+      KVWATCH_PORT: "6768"
+      KVWATCH_INTERVAL_SECONDS: "1.0"
+
+    deploy:
+      resources:
+        reservations:
+        #change me (based on your hardware)
+          devices:
+            - driver: nvidia
+              device_ids: ["0", "1"]
+              capabilities: [gpu]
+    #change me : pretty much everything, based on what model and configs you want to run on it.
+    command:
+      - /models/Qwen3.8-27B
+
+      - --served-model-name
+      - Qwen/Qwen3.8-27B
+
+      - --dtype
+      - bfloat16
+
+      - --tensor-parallel-size
+      - "2"
+
+      - --host
+      - "0.0.0.0"
+
+      - --port
+      - "8000"
+
+      - --max-model-len
+      - "262144"
+
+      - --gpu-memory-utilization
+      - "0.93"
+
+      # KVWatch custom scheduler. do NOT change me unless you do not wanna use KVWatch, then remove the two lines below entirely.
+      - --scheduler-cls
+      - kvwatch.KVWatchScheduler
+
+      # Qwen reasoning/tool support
+      - --reasoning-parser
+      - qwen3
+
+      - --enable-auto-tool-choice
+
+      - --tool-call-parser
+      - qwen3_coder
+
+      - --api-key
+      - CHANGEMELOL
+
+      # Prefix cache
+      - --enable-prefix-caching
+
+      # DFlash2 speculative decoding
+      - --speculative-config
+      - '{"method":"dflash","model":"/models/Qwen3.8-27B-DFlash2","num_speculative_tokens":7}'
+      
+
+  kvwatch-dashboard:
+    build:
+      context: .
+      dockerfile: dashboard.DOCKERFILE
+
+    image: local/kvwatch-dashboard-dflash2:latest
+    container_name: kvwatch_dashboard_dflash2
+    restart: unless-stopped
+    #change me (optional) it's a funny number and easy to remember when you want to access the dashboard URL :)
+    ports:
+      - "0.0.0.0:6769:6769"
+
+    environment:
+      KVWATCH_URL: "http://vllm:6768/kv-cache"
+      VLLM_METRICS_URL: "http://vllm:8000/metrics"
+      #change me (optional): must match container_name of the vLLM service above. so if you renamed one, you gotta match em.
+      VLLM_CONTAINER_NAME: "vllm_service_kvwatch_dflash2"
+      DASHBOARD_HOST: "0.0.0.0"
+      DASHBOARD_PORT: "6769"
+      #change me (based on your hardware)
+      NVIDIA_VISIBLE_DEVICES: "0,1"
+      NVIDIA_DRIVER_CAPABILITIES: "utility"
+
+    deploy:
+      resources:
+        reservations:
+        #change me (based on your hardware)
+          devices:
+            - driver: nvidia
+              device_ids: ["0", "1"]
+              capabilities: [gpu]
+
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+    depends_on:
+      - vllm

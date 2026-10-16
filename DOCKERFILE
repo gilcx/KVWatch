@@ -1,0 +1,8 @@
+#CHANGE ME: Update base tag if running on a different CUDA version or target architecture
+FROM vllm/vllm-openai:v0.28.0
+
+WORKDIR /opt/kvwatch
+
+COPY kvwatch.py /opt/kvwatch/kvwatch.py
+
+ENV PYTHONPATH="/opt/kvwatch:${PYTHONPATH}"
