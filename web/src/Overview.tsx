@@ -41,7 +41,6 @@ export function Overview({
           <Requests engine={e} />
           <Panel title="Throughput">
             <div className="overview-metrics">
-              <Stat label="Input tok/s" value={fmt(e.rates.prefill)} />
               <Stat
                 label="Computed input tok/s"
                 value={fmt(e.rates.prefill_computed)}

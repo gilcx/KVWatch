@@ -26,7 +26,7 @@ def inventory(runner):
             group = category
             if "PLEDiskOffloadEmbedding" in kind:
                 backing.add("disk")
-                for device_plane, _, _ in module._planes.values():
+                for device_plane, *_ in module._planes.values():
                     charge(device_plane, "ngram_staging")
                 for name in ("_output", "_row_ids"):
                     charge(getattr(module, name, None), "ngram_staging")

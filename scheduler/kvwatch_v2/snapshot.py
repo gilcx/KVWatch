@@ -7,10 +7,21 @@ def cache_layout(cache):
     config = cache.kv_cache_config
     groups = []
     for index, group in enumerate(config.kv_cache_groups):
-        spec = group.kv_cache_spec
+        if hasattr(group, "kv_cache_specs"):
+            specs = group.kv_cache_specs
+            kinds = sorted({type(spec).__name__ for spec in specs.values()})
+            kind = "+".join(kinds) or "Unknown"
+            layers = len(specs)
+            block_tokens = group.block_size
+        else:
+            spec = group.kv_cache_spec
+            kind = type(spec).__name__
+            layers = len(group.layer_names)
+            block_tokens = spec.block_size
+
         groups.append({
-            "index": index, "kind": type(spec).__name__,
-            "layers": len(group.layer_names), "block_tokens": spec.block_size,
+            "index": index, "kind": kind,
+            "layers": layers, "block_tokens": block_tokens,
         })
     # Tensor descriptors can alias one backing allocation. Delegate its
     # accounting to vLLM, which owns this version-specific layout.
