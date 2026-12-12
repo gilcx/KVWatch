@@ -1,0 +1,56 @@
+# Example: wire KVWatch V2 into a vLLM deployment with Docker Compose.
+#
+# Use this file as a starting point: adjust the model path, tensor-parallel
+# size, and vLLM flags to your own setup, or copy the two services below into
+# an existing compose file. Point the ./scheduler volume at your checkout of
+# this repository.
+services:
+  vllm:
+    image: vllm/vllm-openai:v0.34.0
+    gpus: all
+    ipc: host
+    network_mode: host
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      VLLM_API_KEY: ${VLLM_API_KEY:?set VLLM_API_KEY in .env}
+      # Makes the kvwatch_v2 package importable inside the engine container.
+      PYTHONPATH: /opt/kvwatch
+      # 0 disables all telemetry; the engine then runs with stock vLLM.
+      KVWATCH_ENABLED: "1"
+      KVWATCH_HOST: 127.0.0.1
+      KVWATCH_PORT: "6768"
+      # Scheduler sampling interval in seconds (minimum 0.1).
+      KVWATCH_INTERVAL_SECONDS: "1.0"
+    volumes:
+      - ${MODEL_DIR:?set MODEL_DIR in .env}:/model:ro
+      # Path to the "scheduler" directory of your kvwatch-v2 checkout:
+      - ./scheduler:/opt/kvwatch:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ "$$KVWATCH_ENABLED" = "1" ]; then
+          export KVWATCH_RUN_DIR=$$(mktemp -d /tmp/kvwatch.XXXXXXXX)
+          set -- "$$@" --worker-cls kvwatch_v2.worker.KVWatchWorker --scheduler-cls kvwatch_v2.scheduler.KVWatchScheduler
+        fi
+        exec vllm serve "$$@"
+      - vllm
+    command:
+      - /model
+      - --tensor-parallel-size
+      - "4"
+      - --enable-prefix-caching
+      # Add your own model and serving flags here.
+
+  dashboard:
+    build: .
+    network_mode: host
+    gpus: all
+    restart: unless-stopped
+    depends_on: [vllm]
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: utility
+      KVWATCH_URL: http://127.0.0.1:6768/kv-cache
+      VLLM_METRICS_URL: http://127.0.0.1:8000/metrics
+      DASHBOARD_ADDR: "0.0.0.0:6769"
