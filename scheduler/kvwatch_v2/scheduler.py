@@ -18,6 +18,7 @@ class KVWatchScheduler(AsyncScheduler):
         super().__init__(*args, **kwargs)
         self.watch_enabled = False
         self.history = FinishedRequests()
+        self.watch_computed_base = 0
         try:
             self.watch_rank = self.parallel_config.data_parallel_index
             self.watch_layout = cache_layout(self.kv_cache_manager)
@@ -30,8 +31,20 @@ class KVWatchScheduler(AsyncScheduler):
         except Exception:
             log.exception("KVWatch telemetry initialization failed")
 
+    def _computed_total(self):
+        """Cumulative prompt tokens the GPU computed since this engine started.
+
+        Base counts finished requests; the live snapshot adds whatever the
+        active requests have computed so far. Updates every sample, unlike
+        vLLM's Prometheus counters, which only flush when output starts.
+        """
+        return self.watch_computed_base + sum(
+            row.get("computed") or 0 for row in self.watch_snapshot.get("requests", [])
+        )
+
     def _published_snapshot(self):
-        snapshot = {**self.watch_snapshot, "completed": self.history.rows}
+        snapshot = {**self.watch_snapshot, "completed": self.history.rows,
+                    "computed_total": self._computed_total()}
         if snapshot.get("requests") and self.history.rows:
             finished = {row["id"] for row in snapshot["completed"]}
             snapshot["requests"] = [r for r in snapshot["requests"] if r["id"] not in finished]
@@ -73,6 +86,7 @@ class KVWatchScheduler(AsyncScheduler):
 
     def _free_request(self, request, *args, **kwargs):
         if request.request_id in self.history.active:
+            self.watch_computed_base += getattr(request, "num_computed_tokens", 0) or 0
             try:
                 groups = self.kv_cache_manager.get_blocks(request.request_id).blocks
                 blocks = len({b.block_id for group in groups for b in group if not b.is_null})

@@ -94,10 +94,18 @@ func derive(now, prev Values, seconds float64) Values {
 	if seconds <= 0 {
 		return out
 	}
-	for name, metric := range map[string]string{"decode": "generation_tokens_total", "prefill": "prompt_tokens_total", "prefill_computed": "prompt_tokens_computed_total", "requests_per_second": "request_success_total"} {
+	for name, metric := range map[string]string{"decode": "generation_tokens_total", "prefill": "prompt_tokens_total", "requests_per_second": "request_success_total"} {
 		if d, ok := delta(now, prev, metric); ok {
 			out[name] = d / seconds
 		}
+	}
+	// Prefer the engine-side cumulative counter (updates during prefill);
+	// fall back to the Prometheus by-source counter, which only flushes
+	// when output starts.
+	if d, ok := delta(now, prev, "computed_total"); ok {
+		out["prefill_computed"] = d / seconds
+	} else if d, ok := delta(now, prev, "prompt_tokens_computed_total"); ok {
+		out["prefill_computed"] = d / seconds
 	}
 	ratio := func(key, num, den string, scale float64) {
 		n, ok := delta(now, prev, num)

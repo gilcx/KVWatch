@@ -96,10 +96,15 @@ Dashboard (Go service):
   missing observations render as a dash.
 - **Prefill tok/s** counts prompt tokens *accepted* per second, including
   tokens served from the prefix cache.
-- **Computed input tok/s** applies the same delta to
-  `vllm:prompt_tokens_by_source_total{source="local_compute"}` — the prompt
-  tokens the tensor cores actually computed. The gap between the two is your
-  prefix-cache benefit, in tok/s.
+- **Computed input tok/s** applies the same delta to a cumulative counter the
+  scheduler maintains engine-side from `num_computed_tokens` (prefix-cache
+  hits excluded), sampled every second — so the chart updates *during*
+  prefill. vLLM's own Prometheus by-source
+  (`vllm:prompt_tokens_by_source_total{source="local_compute"}`) counter is the
+  fallback; it only flushes when output starts, which is why the same metric
+  derived from it alone spikes at first token instead of tracking progress.
+  The gap between prefill and computed input tok/s is your prefix-cache
+  benefit, in tok/s.
 - **TTFT** (past requests) runs from request arrival to the first output
   token, including queue time.
 - **Output tok/s** (past requests) counts tokens after the first output batch
@@ -123,7 +128,7 @@ Dashboard (Go service):
 | How busy is each engine? How full is its cache? | vLLM Prometheus gauges | `server/metrics.go` |
 | How large is the cache? What dtype and block size? | Labels on vLLM's cache configuration metric | `server/metrics.go` |
 | How fast are tokens generated? How often do prefixes and draft tokens hit? | Changes in official counters | `server/metrics.go` |
-| How fast did the tensor cores actually work on input, cache hits excluded? | `vllm:prompt_tokens_by_source_total{source="local_compute"}` deltas | `server/metrics.go` |
+| How fast did the tensor cores actually work on input, cache hits excluded? | Scheduler cumulative `computed_total` (live), Prometheus `local_compute` counter (fallback) | `server/metrics.go`, `scheduler/kvwatch_v2/scheduler.py` |
 | What do latency distributions look like? | Changes in official histogram sums, counts, buckets | `server/histogram.go` |
 | Which requests hold blocks, share them, or wait? | Engine request table and `KVCacheManager.get_blocks()` | `scheduler/kvwatch_v2/snapshot.py` |
 | How are cache groups and reserved physical bytes laid out? | Engine allocator configuration | `scheduler/kvwatch_v2/snapshot.py` |

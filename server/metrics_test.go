@@ -21,6 +21,12 @@ func TestComputedPrefillRate(t *testing.T) {
 	if v["prefill_computed"] != 3 || v["prefill"] != 30 {
 		t.Fatal(v)
 	}
+	// The engine-side cumulative counter takes precedence when present.
+	v = derive(Values{"computed_total": 30, "prompt_tokens_computed_total": 10},
+		Values{"computed_total": 24}, 2)
+	if v["prefill_computed"] != 3 {
+		t.Fatal(v)
+	}
 }
 func TestCumulativeRatiosWithoutIntervalEvents(t *testing.T) {
 	v := derive(Values{

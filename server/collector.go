@@ -60,6 +60,11 @@ func (s *Store) collect(metricsURL, schedulerURL string) {
 			next.Errors["scheduler "+rank] = err.Error()
 		} else {
 			replica.Snapshot = snap
+			if snap.ComputedTotal != nil {
+				// Engine-side cumulative; updates during prefill, unlike
+				// vLLM's Prometheus counters which flush at first output.
+				engine.Values["computed_total"] = float64(*snap.ComputedTotal)
+			}
 			running, rOK := engine.Values["num_requests_running"]
 			waiting, wOK := engine.Values["num_requests_waiting"]
 			if now.UnixMilli()-int64(snap.Time*1000) > 6000 {

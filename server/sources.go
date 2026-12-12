@@ -67,15 +67,16 @@ type CompletedRequest struct {
 }
 
 type Snapshot struct {
-	Completed []CompletedRequest `json:"completed"`
-	Schema    int                `json:"schema"`
-	Time      float64            `json:"time"`
-	Rank      int                `json:"rank"`
-	TP        int                `json:"tp"`
-	PP        int                `json:"pp"`
-	DP        int                `json:"dp"`
-	Layout    json.RawMessage    `json:"layout"`
-	Requests  []Request          `json:"requests"`
+	Completed     []CompletedRequest `json:"completed"`
+	ComputedTotal *int64             `json:"computed_total"`
+	Schema        int                `json:"schema"`
+	Time          float64            `json:"time"`
+	Rank          int                `json:"rank"`
+	TP            int                `json:"tp"`
+	PP            int                `json:"pp"`
+	DP            int                `json:"dp"`
+	Layout        json.RawMessage    `json:"layout"`
+	Requests      []Request          `json:"requests"`
 }
 
 func snapshot(base, rank string) (*Snapshot, error) {
