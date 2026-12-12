@@ -56,6 +56,16 @@ class FinishedRequests:
         ttft = output_rate = None
         if trace.first_output is not None and trace.arrival_mono is not None:
             ttft = trace.first_output - trace.arrival_mono
+        computed = getattr(request, "num_computed_tokens", None)
+        computed_rate = None
+        if (
+            not trace.multi_input
+            and trace.first_output is not None
+            and trace.scheduled is not None
+            and trace.first_output > trace.scheduled
+            and computed is not None
+        ):
+            computed_rate = computed / (trace.first_output - trace.scheduled)
         if not trace.multi_input and trace.first_output is not None:
             if trace.last_output > trace.first_output:
                 output_rate = (trace.generated - trace.first_batch) / (trace.last_output - trace.first_output)
@@ -65,6 +75,7 @@ class FinishedRequests:
             "prompt": trace.prompt, "output": trace.generated if trace.multi_input else request.num_output_tokens,
             "peak_bytes": peak, "peak_percent": 100 * peak / reserved if peak is not None and reserved else None,
             "ttft": ttft, "output_rate": output_rate,
+            "computed": computed, "computed_rate": computed_rate,
         }
         self.finished.move_to_end(request.request_id)
         if len(self.finished) > self.limit:

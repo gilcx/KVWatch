@@ -106,6 +106,10 @@ Dashboard (Go service):
   over the remaining decode interval; a single output batch has no measurable
   interval. Both per-request rates are effective rates for that request, not
   raw hardware speed.
+- **Computed tok/s** (past requests) divides the prompt tokens the GPU actually
+  computed (`num_computed_tokens`, prefix-cache hits excluded) by the
+  scheduling-to-first-output interval — the per-request true prefill rate,
+  free of both cache inflation and scrape-interval smearing.
 - **Current vs. last recorded.** Interval ratios render a dash when the last
   scrape window had no new prefix queries or drafts (idle engine); the last
   recorded column is the cumulative ratio since engine start.

@@ -5,7 +5,8 @@ from kvwatch_v2.completed import FinishedRequests
 
 def request(rid):
     return SimpleNamespace(request_id=rid, arrival_time=10, num_prompt_tokens=10,
-                           num_output_tokens=5, status=SimpleNamespace(name="FINISHED_STOPPED"))
+                           num_output_tokens=5, num_computed_tokens=8,
+                           status=SimpleNamespace(name="FINISHED_STOPPED"))
 
 
 class CompletionTests(unittest.TestCase):
@@ -34,4 +35,5 @@ class CompletionTests(unittest.TestCase):
         h.finish(r, 2, {"bytes_per_block": 64, "reserved_bytes_per_gpu": 1024}, 13)
         row = h.rows[0]
         self.assertEqual((row["ttft"], row["output_rate"], row["seconds"]), (2, 3, 3))
+        self.assertEqual((row["computed"], row["computed_rate"]), (8, 8))
         self.assertEqual((row["peak_bytes"], row["peak_percent"]), (512, 50))

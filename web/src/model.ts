@@ -51,6 +51,8 @@ export interface CompletedRequest {
   peak_percent: number | null;
   ttft: number | null;
   output_rate: number | null;
+  computed: number | null;
+  computed_rate: number | null;
 }
 export interface Snapshot {
   completed?: CompletedRequest[] | null;

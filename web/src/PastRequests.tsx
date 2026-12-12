@@ -26,6 +26,7 @@ export function PastRequests({
                     "Time",
                     "Peak KV / GPU",
                     "TTFT",
+                    "Computed tok/s",
                     "Output tok/s",
                   ].map((h) => (
                     <th key={h}>{h}</th>
@@ -58,6 +59,11 @@ export function PastRequests({
                     <td>
                       {r.ttft == null ? "—" : fmt(r.ttft, 3) + " s"}
                     </td>
+                    <td>
+                      {r.computed_rate == null
+                        ? "—"
+                        : fmt(r.computed_rate, 0)}
+                    </td>
                     <td>{fmt(r.output_rate)}</td>
                   </tr>
                 ))}
@@ -71,7 +77,10 @@ export function PastRequests({
               from arrival to finish. Peak KV is the largest per-GPU footprint
               observed during sampling or just before release, including shared
               blocks. TTFT runs from request arrival to the first output
-              token, including queue time. Output tok/s counts tokens after
+              token, including queue time. Computed tok/s divides the prompt
+              tokens the GPU actually computed (prefix-cache hits excluded) by
+              the scheduling-to-first-output interval, so it is the true
+              prefill rate for that request. Output tok/s counts tokens after
               the first output batch over the remaining decode time. A dash
               means the interval could not be measured.
             </p>

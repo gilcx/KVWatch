@@ -52,16 +52,18 @@ type Request struct {
 	Groups      []int   `json:"group_references"`
 }
 type CompletedRequest struct {
-	ID          string   `json:"id"`
-	Finished    float64  `json:"finished"`
-	Seconds     float64  `json:"seconds"`
-	Reason      string   `json:"reason"`
-	Prompt      int      `json:"prompt"`
-	Output      int      `json:"output"`
-	PeakBytes   *int64   `json:"peak_bytes"`
-	PeakPercent *float64 `json:"peak_percent"`
-	Ttft        *float64 `json:"ttft"`
-	OutputRate  *float64 `json:"output_rate"`
+	ID           string    `json:"id"`
+	Finished     float64   `json:"finished"`
+	Seconds      float64   `json:"seconds"`
+	Reason       string    `json:"reason"`
+	Prompt       int       `json:"prompt"`
+	Output       int       `json:"output"`
+	PeakBytes    *int64    `json:"peak_bytes"`
+	PeakPercent  *float64  `json:"peak_percent"`
+	Ttft         *float64  `json:"ttft"`
+	OutputRate   *float64  `json:"output_rate"`
+	Computed     *int64    `json:"computed"`
+	ComputedRate *float64  `json:"computed_rate"`
 }
 
 type Snapshot struct {
