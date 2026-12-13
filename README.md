@@ -1,5 +1,5 @@
 # KVWatch V2
-
+(There's also a write-up of this on my portfolio: https://gilcx.github.io/projects/kvwatch/)
 **See how [vLLM](https://github.com/vllm-project/vllm) spends time and GPU memory, one request at a time.**
 
 In a live test, I sent the same 15,591-token prompt twice. On the second pass,
