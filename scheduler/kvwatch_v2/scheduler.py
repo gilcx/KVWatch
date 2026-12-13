@@ -17,8 +17,8 @@ class KVWatchScheduler(AsyncScheduler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.watch_enabled = False
+        self.watch_started_ns = time.time_ns()
         self.history = FinishedRequests()
-        self.watch_computed_base = 0
         try:
             self.watch_rank = self.parallel_config.data_parallel_index
             self.watch_layout = cache_layout(self.kv_cache_manager)
@@ -31,20 +31,10 @@ class KVWatchScheduler(AsyncScheduler):
         except Exception:
             log.exception("KVWatch telemetry initialization failed")
 
-    def _computed_total(self):
-        """Cumulative prompt tokens the GPU computed since this engine started.
-
-        Base counts finished requests; the live snapshot adds whatever the
-        active requests have computed so far. Updates every sample, unlike
-        vLLM's Prometheus counters, which only flush when output starts.
-        """
-        return self.watch_computed_base + sum(
-            row.get("computed") or 0 for row in self.watch_snapshot.get("requests", [])
-        )
-
     def _published_snapshot(self):
         snapshot = {**self.watch_snapshot, "completed": self.history.rows,
-                    "computed_total": self._computed_total()}
+                    "prefill_tokens": self.history.prefill_tokens,
+                    "started_ns": self.watch_started_ns}
         if snapshot.get("requests") and self.history.rows:
             finished = {row["id"] for row in snapshot["completed"]}
             snapshot["requests"] = [r for r in snapshot["requests"] if r["id"] not in finished]
@@ -81,12 +71,30 @@ class KVWatchScheduler(AsyncScheduler):
         result = super()._update_request_with_output(request, new_token_ids, *args, **kwargs)
         trace = self.history.active.get(request.request_id)
         if trace is not None and result[0]:
-            trace.emitted(len(result[0]), time.monotonic())
+            first = trace.first_output is None
+            now = time.monotonic()
+            trace.emitted(len(result[0]), now, getattr(request, "prefill_stats", None))
+            if first:
+                self.history.record_prefill(trace, trace.computed_prompt)
+        return result
+
+    def update_from_output(self, scheduler_output, model_runner_output):
+        result = super().update_from_output(scheduler_output, model_runner_output)
+        if self.watch_enabled:
+            try:
+                for rid in scheduler_output.num_scheduled_tokens:
+                    trace = self.history.active.get(rid)
+                    if trace is None or trace.first_output is not None:
+                        continue
+                    request = self.requests.get(rid)
+                    if request is not None:
+                        self.history.record_prefill(trace, trace.completed_chunk(request))
+            except Exception:
+                log.exception("KVWatch prefill sample unavailable")
         return result
 
     def _free_request(self, request, *args, **kwargs):
         if request.request_id in self.history.active:
-            self.watch_computed_base += getattr(request, "num_computed_tokens", 0) or 0
             try:
                 groups = self.kv_cache_manager.get_blocks(request.request_id).blocks
                 blocks = len({b.block_id for group in groups for b in group if not b.is_null})

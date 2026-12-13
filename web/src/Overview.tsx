@@ -43,7 +43,7 @@ export function Overview({
             <div className="overview-metrics">
               <Stat
                 label="Computed input tok/s"
-                value={fmt(e.rates.prefill_computed)}
+                value={fmt(e.rates.prefill_measured)}
               />
               <Stat label="Output tok/s" value={fmt(e.rates.decode)} />
               <Stat

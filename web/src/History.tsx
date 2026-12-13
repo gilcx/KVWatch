@@ -31,8 +31,13 @@ export function History({ points }: { points: Point[] }) {
       <div className="charts">
         {[
           ["decode", "Decode", "tok/s", "#4cc38a"],
-          ["prefill", "Prefill", "tok/s", "#8b7cf6"],
-          ["prefill_computed", "Computed input", "tok/s", "#f59e0b"],
+          ["prefill", "Total input", "tok/s · includes cache hits", "#8b7cf6"],
+          [
+            "prefill_measured",
+            "Computed input",
+            "tok/s · uncached tokens completed across all requests",
+            "#f59e0b",
+          ],
           ["ttft_ms", "First token", "ms · interval mean", "#67b7ff"],
           ["itl_ms", "Inter-token latency", "ms · interval mean", "#67b7ff"],
           [
@@ -54,6 +59,7 @@ export function History({ points }: { points: Point[] }) {
             key={metric}
             {...{ metric, label, unit, color }}
             points={recent}
+            interval={metric === "prefill_measured"}
           />
         ))}
       </div>

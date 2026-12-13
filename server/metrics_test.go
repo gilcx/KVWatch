@@ -21,10 +21,10 @@ func TestComputedPrefillRate(t *testing.T) {
 	if v["prefill_computed"] != 3 || v["prefill"] != 30 {
 		t.Fatal(v)
 	}
-	// The engine-side cumulative counter takes precedence when present.
+	// A scheduler progress cursor cannot substitute for a missing native baseline.
 	v = derive(Values{"computed_total": 30, "prompt_tokens_computed_total": 10},
 		Values{"computed_total": 24}, 2)
-	if v["prefill_computed"] != 3 {
+	if _, reported := v["prefill_computed"]; reported {
 		t.Fatal(v)
 	}
 }
@@ -76,5 +76,23 @@ func TestHistoryBreaksOnFailedScrape(t *testing.T) {
 	store.publish(state(7000, 54))
 	if store.status.Engines["0"].Rates["decode"] != 2 {
 		t.Fatal(store.status)
+	}
+}
+
+func TestMeasuredPrefill(t *testing.T) {
+	sample := func(count int64) *Snapshot {
+		return &Snapshot{StartedNS: 1, PrefillTokens: &count}
+	}
+	prev, now := sample(500), sample(3500)
+	if rate, ok := measuredPrefill(now, prev, 1.5); !ok || rate != 2000 {
+		t.Fatal(rate, ok)
+	}
+	if rate, ok := measuredPrefill(now, now, 2); !ok || rate != 0 {
+		t.Fatal("idle interval", rate, ok)
+	}
+	for _, bad := range []*Snapshot{nil, {}, sample(4000), {StartedNS: 2, PrefillTokens: prev.PrefillTokens}} {
+		if _, ok := measuredPrefill(now, bad, 2); ok {
+			t.Fatal("counted across a reset or gap")
+		}
 	}
 }

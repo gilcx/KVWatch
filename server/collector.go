@@ -60,11 +60,6 @@ func (s *Store) collect(metricsURL, schedulerURL string) {
 			next.Errors["scheduler "+rank] = err.Error()
 		} else {
 			replica.Snapshot = snap
-			if snap.ComputedTotal != nil {
-				// Engine-side cumulative; updates during prefill, unlike
-				// vLLM's Prometheus counters which flush at first output.
-				engine.Values["computed_total"] = float64(*snap.ComputedTotal)
-			}
 			running, rOK := engine.Values["num_requests_running"]
 			waiting, wOK := engine.Values["num_requests_waiting"]
 			if now.UnixMilli()-int64(snap.Time*1000) > 6000 {
@@ -80,12 +75,26 @@ func (s *Store) collect(metricsURL, schedulerURL string) {
 	s.publish(next)
 }
 
+// Each sample represents the entire interval ending at its timestamp.
+func measuredPrefill(now, prev *Snapshot, seconds float64) (float64, bool) {
+	if now == nil || prev == nil || now.PrefillTokens == nil || prev.PrefillTokens == nil ||
+		now.StartedNS != prev.StartedNS || seconds <= 0 {
+		return 0, false
+	}
+	tokens := *now.PrefillTokens - *prev.PrefillTokens
+	return float64(tokens) / seconds, tokens >= 0
+}
+
 func (s *Store) publish(next Status) {
 	s.Lock()
 	defer s.Unlock()
 	for rank, e := range next.Engines {
 		if prev := s.status.Engines[rank]; prev != nil {
-			e.Rates = derive(e.Values, prev.Values, float64(next.Time-s.status.Time)/1000)
+			seconds := float64(next.Time-s.status.Time) / 1000
+			e.Rates = derive(e.Values, prev.Values, seconds)
+			if rate, ok := measuredPrefill(e.Snapshot, prev.Snapshot, seconds); ok {
+				e.Rates["prefill_measured"] = rate
+			}
 		}
 		values := Values{}
 		for k, v := range e.Rates {

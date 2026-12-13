@@ -1,165 +1,228 @@
 # KVWatch V2
 
-A live observability dashboard for [vLLM](https://github.com/vllm-project/vllm).
-The inference process publishes small request snapshots, a Go service collects
-vLLM's official Prometheus metrics plus those snapshots, and a React
-application renders both. KVWatch observes traffic from the side: it never
-intercepts client responses, keeps only request metadata (never prompt or
-response content), and writes nothing to disk.
+**See how [vLLM](https://github.com/vllm-project/vllm) spends time and GPU memory, one request at a time.**
 
-## What you get
+In a live test, I sent the same 15,591-token prompt twice. On the second pass,
+vLLM computed just **359 tokens**. The prefix cache supplied the other 15,232.
+Both requests looked identical in a total input counter.
 
-- **Live requests** — state, prompt/output/context sizes, unique KV blocks per
-  GPU, shared (prefix-cache) blocks, preemptions, and per-request detail.
-- **Past requests** — the latest 100 finished requests per engine: finish
-  reason, duration, peak KV footprint, TTFT, and per-request decode tok/s.
-- **Throughput** — engine-wide input tok/s, *computed input tok/s* (prefix-cache
-  hits excluded — the rate the tensor cores actually worked at), output tok/s,
-  and requests/s.
-- **Cache and speculative decoding** — prefix hit rate and draft acceptance
-  shown two ways (last scrape interval and cumulative since engine start), plus
-  draft acceptance by position.
-- **KV cache** — occupancy, occupied/reserved per GPU, token capacity, and a
-  5-minute occupancy chart.
-- **GPU memory** — per-GPU stacked bars: model weights, draft model, n-gram
-  tables, CUDA graphs, KV occupied/available, other, and free.
-- **History** — one rolling hour of every rate and latency percentile
-  (interval means and histogram-interpolated P95s).
+KVWatch puts those numbers next to each other. Follow a request from the queue
+to its first token, watch it generate a response, and see how much of each GPU's
+key-value (KV) cache it occupies along the way.
+
+[Quick start](#quick-start) · [Add to an existing deployment](#add-to-an-existing-deployment) · [How it works](#how-it-works) · [Development](#development)
+
+![KVWatch Overview showing three live requests, per-request history, cache occupancy, draft acceptance and memory allocation on four GPUs](docs/overview.png)
+
+*Overview with sample data. The two rows in Past requests show how much work a repeated prompt can save.*
+
+## Where did my VRAM go?
+
+In the example above, each GPU has **11.3 of 12 GiB in use**, yet the KV cache
+is only **16.8% full**. Both readings make sense. vLLM reserved 3.16 GiB per
+GPU for the cache, and requests currently occupy 0.53 GiB of that pool.
+Another 2.63 GiB is available for KV blocks even though the driver counts it
+as allocated memory.
+
+The **GPU memory** bar breaks down each device's allocation. Hover over a segment
+or read the legend to find model weights and buffers, draft weights, n-gram
+storage, CUDA graphs, the KV pool, other GPU usage and free VRAM. The categories
+depend on what the worker can measure. Host- and disk-backed n-gram tables get
+a separate note.
+
+Open **Diagnostics** to compare utilization, temperature, power and clock speeds
+across GPUs. **Deep Dive** shows how vLLM divides the pool into physical blocks
+and groups layers by cache type.
+
+## Watch the prompt go in and the answer come out
+
+![Diagnostics with green output throughput, purple total input, orange computed input and blue time to first token](docs/throughput.png)
+
+*Diagnostics with sample data. Compare the tall and short orange steps under similar purple input spikes.*
+
+Choose a 1, 5, 15 or 60-minute window. Hover over a chart or focus it and use
+the arrow keys to inspect individual samples.
+
+| Chart | What it measures | What to look for |
+| --- | --- | --- |
+| **Total input** · purple | Prompt tokens reported per second, including cache hits | How much context are clients sending? |
+| **Computed input** · orange | Uncached prompt tokens completed per second across concurrent requests | How much of that context did the engine process locally? |
+| **Decode** · green | Output tokens generated per second across the engine | Does generation slow down when another long prompt arrives? |
+| **First token** · blue | Average wait for the first output token in each interval | Did users wait longer during that burst? |
+
+A long prompt can take several seconds to process. This stage is called
+**prefill**. vLLM can report the full prompt count when output starts, so the
+purple spike may arrive after the orange line has already been moving.
+Compare totals over the whole request when checking cache reuse.
+
+**The area under the orange steps counts tokens.** Each step covers the time
+between two samples. KVWatch divides newly completed tokens by the elapsed
+seconds and displays the sum for the measured intervals below the chart.
+A brief burst shares its interval with any idle time. Gaps indicate missing
+measurements or a fresh counter baseline.
+
+I checked the area under the graph against vLLM's independent
+`vllm:prompt_tokens_by_source_total{source="local_compute"}` counter in live tests.
+
+| Workload | Area under the orange steps | vLLM local compute |
+| --- | ---: | ---: |
+| First pass, 15,591 input tokens | 15,591 | 15,591 |
+| Same prompt with prefix caching | 359 | 359 |
+| Two overlapping requests, 6,100 and 4,300 tokens | 10,400 | 10,400 |
+
+## Follow one request
+
+1. In **Overview**, click a live request ID. Check its state, age, prompt and
+   output lengths, output limit, preemptions and physical KV blocks per GPU.
+   Two requests can share a cached prefix, so adding their individual
+   footprints can count the same block twice.
+2. Once it finishes, find the same ID in **Past requests**. Compare total
+   input with locally computed input, then check the finish reason, elapsed
+   time, peak observed KV footprint in GiB and percentage of the pool.
+3. If the first token took a while, compare the request's timings below with
+   queue time, waiting requests and preemptions in **Diagnostics**. The
+   first-token and end-to-end P95 charts estimate the slower end of the
+   distribution from vLLM's histogram buckets.
+
+| Per-request reading | How to interpret it |
+| --- | --- |
+| **TTFT** | Time from arrival to first output, including the queue. |
+| **Computed tok/s** | Locally computed prompt tokens divided by time from first scheduling to first output. This includes time sharing the engine with other requests. |
+| **Output tok/s** | Tokens after the first output batch divided by the remaining decode time. A single batch gives no measurable interval. |
+
+A dash means the measurement is unavailable. For example, KVWatch leaves the
+computed rate blank when a session receives multiple input updates or vLLM
+doesn't provide per-request prefill statistics.
+
+### Is the drafter pulling its weight?
+
+With speculative decoding enabled, check **Draft acceptance by position**.
+If P1 reads 78% and P3 reads 17%, the model accepted a token in the first
+position on 78% of drafts and in the third position on 17%. Compare those
+bars with decode throughput and the drafter's share of VRAM when trying
+different draft lengths.
+
+The Overview bars cover five minutes. Diagnostics uses your selected window.
+For prefix hits and draft acceptance, **Current** covers the latest interval
+and **Last recorded** gives the cumulative ratio since engine startup.
+
+## Quick start
+
+The [Compose example](examples/compose.kvwatch.yaml) starts vLLM and KVWatch
+on a Linux host with NVIDIA GPUs, Docker Compose and GPU access in containers.
+It uses host networking, a local model directory and four-way tensor parallelism.
+Adjust `--tensor-parallel-size` and the serving flags for your hardware and model.
+
+```sh
+git clone https://github.com/gilcx/KVWatch.git
+cd KVWatch
+export MODEL_DIR=/absolute/path/to/your/model
+export VLLM_API_KEY="$(openssl rand -hex 32)"
+docker compose --project-directory . -f examples/compose.kvwatch.yaml up -d --build
+```
+
+Open [KVWatch on port 6769](http://localhost:6769). Once vLLM is ready, send
+a long prompt through your usual client on port 8000 with the key above.
+Repeat it with the same prefix and compare the two rows in **Past requests**.
+
+The example binds the dashboard to all host interfaces. Set
+`DASHBOARD_ADDR` to `127.0.0.1:6769` in the Compose file for local-only access.
+The dashboard exposes request metadata without authentication.
+
+## Add to an existing deployment
+
+Mount this repository's `scheduler/` directory at `/opt/kvwatch` in the vLLM
+container. Add the following to the engine's startup script, keeping your
+model and serving arguments.
+
+```sh
+export PYTHONPATH="/opt/kvwatch${PYTHONPATH:+:$PYTHONPATH}"
+export KVWATCH_RUN_DIR="$(mktemp -d /tmp/kvwatch.XXXXXXXX)"
+vllm serve /model \
+  --worker-cls kvwatch_v2.worker.KVWatchWorker \
+  --scheduler-cls kvwatch_v2.scheduler.KVWatchScheduler
+```
+
+The two class flags activate the hooks. The example Compose entrypoint uses
+`KVWATCH_ENABLED=1` to add them and `0` to omit them. When invoking vLLM
+directly, remove both flags to return to its default classes.
+
+From the repository root, run the dashboard on the same Linux host. This
+assumes the engine's metrics and snapshot ports are reachable over loopback.
+
+```sh
+docker build -t kvwatch .
+docker run --rm --network host --gpus all \
+  -e DASHBOARD_ADDR=127.0.0.1:6769 kvwatch
+```
+
+<details>
+<summary>Configuration and endpoint reference</summary>
+
+### Engine container
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `KVWATCH_ENABLED` | `1` in the example | Switch used by the Compose entrypoint |
+| `KVWATCH_INTERVAL_SECONDS` | `1.0` | Minimum time between live request snapshots, floor of 0.1 seconds |
+| `KVWATCH_HOST` | `127.0.0.1` | Snapshot listener address |
+| `KVWATCH_PORT` | `6768` | Base port plus the data-parallel rank |
+| `KVWATCH_RUN_DIR` | Unset | Fresh writable directory shared by scheduler and workers for per-GPU startup inventories |
+
+### Dashboard container
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DASHBOARD_ADDR` | `:6769` | Dashboard and API listen address |
+| `VLLM_METRICS_URL` | `http://127.0.0.1:8000/metrics` | vLLM Prometheus metrics |
+| `VLLM_VERSION_URL` | `http://127.0.0.1:8000/version` | vLLM version |
+| `KVWATCH_URL` | `http://127.0.0.1:6768/kv-cache` | Scheduler snapshot for rank zero |
+| `WEB_ROOT` | `web` | Static dashboard files |
+
+</details>
 
 ## How it works
 
-1. **Engine hooks** (`KVWatchScheduler`, `KVWatchWorker`) sample the vLLM
-   request table at most once per second on the engine thread and publish a
-   metadata-only snapshot on loopback, port `6768 + rank`.
-2. **Go collector** scrapes vLLM's `/metrics` and the snapshots every two
-   seconds, derives rates from counter deltas, and keeps an hour of history in
-   memory.
-3. **React dashboard** polls the Go service. Opening more browser tabs does not
-   increase the engine sampling rate.
+KVWatch reads vLLM's Prometheus endpoint directly. You can run it without
+a separate Prometheus server or changes to your inference client. The
+dashboard collects request IDs, timings and counts. Prompt and response
+text stay out of the telemetry.
 
-State lives entirely in memory: history resets when the dashboard restarts;
-the finished-request list lives in engine memory, survives dashboard restarts,
-and clears when the engine restarts.
+| Component | Responsibility |
+| --- | --- |
+| [Python scheduler](scheduler/kvwatch_v2/scheduler.py) | Samples live requests and their [physical blocks](scheduler/kvwatch_v2/snapshot.py). Counts completed prefill chunks after subtracting cached and in-flight tokens, then reconciles each request with vLLM's count at first output. |
+| [GPU worker](scheduler/kvwatch_v2/worker.py) | Inventories [model storage](scheduler/kvwatch_v2/storage.py) and records CUDA graph memory when available. Writes a temporary JSON inventory per GPU at startup. |
+| [Go collector](server/collector.go) | Reads [official metrics](server/metrics.go), snapshots and [NVIDIA driver readings](server/sources.go) every two seconds. Computes rates and [latency percentiles](server/histogram.go) per engine. |
+| [React and TypeScript dashboard](web/src/App.tsx) | Polls `/api/status` and `/api/history?engine=0`. Opening another tab reuses the same engine samples. |
 
-## Quick start (Docker Compose)
+The dashboard keeps an hour of history in memory. Restarting it clears the
+graphs. Each engine holds its own [100 most recent finished request IDs](scheduler/kvwatch_v2/completed.py)
+until it restarts. A short request can finish between live snapshots and
+still appear in Past requests. Live rows expire after six seconds without
+a fresh snapshot.
 
-`examples/compose.kvwatch.yaml` is a minimal two-service stack. Adjust the
-model path and vLLM flags to your setup, then:
+### Compatibility
 
-```sh
-docker compose -f examples/compose.kvwatch.yaml up -d --build
-```
-
-Open <http://localhost:6769>.
-
-## Insert into an existing deployment
-
-The engine side is a pair of vLLM plugin classes. Mount (or copy) this
-repository's `scheduler/` directory into the engine container and add:
-
-- environment: `PYTHONPATH` pointing at it, and `KVWATCH_ENABLED=1`
-- append to `vllm serve`:
-  `--worker-cls kvwatch_v2.worker.KVWatchWorker --scheduler-cls kvwatch_v2.scheduler.KVWatchScheduler`
-
-With `KVWATCH_ENABLED=0` — or by simply not passing the flags — the engine runs
-as stock vLLM. The dashboard is the bundled `Dockerfile` (Go collector plus the
-static web bundle); run it anywhere that can reach both the metrics endpoint
-and the snapshot port.
-
-## Configuration
-
-Scheduler (engine container):
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `KVWATCH_ENABLED` | `0` | `1` enables telemetry hooks |
-| `KVWATCH_INTERVAL_SECONDS` | `1.0` | Sampling interval, minimum `0.1` |
-| `KVWATCH_HOST` | `127.0.0.1` | Snapshot listener bind address |
-| `KVWATCH_PORT` | `6768` | Base port; each DP rank adds its index |
-| `KVWATCH_RUN_DIR` | unset | Temp dir for per-GPU worker memory inventories; required for the per-GPU breakdown bars |
-
-Dashboard (Go service):
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `DASHBOARD_ADDR` | `:6769` | Listen address |
-| `VLLM_METRICS_URL` | `http://127.0.0.1:8000/metrics` | Prometheus endpoint |
-| `VLLM_VERSION_URL` | `http://127.0.0.1:8000/version` | Version endpoint |
-| `KVWATCH_URL` | `http://127.0.0.1:6768/kv-cache` | Scheduler snapshot endpoint |
-| `WEB_ROOT` | bundled `web/` | Static assets (dev override) |
-
-## Reading the numbers
-
-- **Cadence.** Engine snapshots at most 1/s; collector scrapes every 2 s;
-  history window is one hour. Short requests can finish between samples; stale
-  live rows drop after six seconds. Counter resets start a new rate baseline;
-  missing observations render as a dash.
-- **Prefill tok/s** counts prompt tokens *accepted* per second, including
-  tokens served from the prefix cache.
-- **Computed input tok/s** applies the same delta to a cumulative counter the
-  scheduler maintains engine-side from `num_computed_tokens` (prefix-cache
-  hits excluded), sampled every second — so the chart updates *during*
-  prefill. vLLM's own Prometheus by-source
-  (`vllm:prompt_tokens_by_source_total{source="local_compute"}`) counter is the
-  fallback; it only flushes when output starts, which is why the same metric
-  derived from it alone spikes at first token instead of tracking progress.
-  The gap between prefill and computed input tok/s is your prefix-cache
-  benefit, in tok/s.
-- **TTFT** (past requests) runs from request arrival to the first output
-  token, including queue time.
-- **Output tok/s** (past requests) counts tokens after the first output batch
-  over the remaining decode interval; a single output batch has no measurable
-  interval. Both per-request rates are effective rates for that request, not
-  raw hardware speed.
-- **Computed tok/s** (past requests) divides the prompt tokens the GPU actually
-  computed (`num_computed_tokens`, prefix-cache hits excluded) by the
-  scheduling-to-first-output interval — the per-request true prefill rate,
-  free of both cache inflation and scrape-interval smearing.
-- **Current vs. last recorded.** Interval ratios render a dash when the last
-  scrape window had no new prefix queries or drafts (idle engine); the last
-  recorded column is the cumulative ratio since engine start.
-- **Latency charts** show interval means and P95 values interpolated from the
-  official histogram buckets.
-
-## Source map
-
-| Question | Source | Implementation |
-|---|---|---|
-| How busy is each engine? How full is its cache? | vLLM Prometheus gauges | `server/metrics.go` |
-| How large is the cache? What dtype and block size? | Labels on vLLM's cache configuration metric | `server/metrics.go` |
-| How fast are tokens generated? How often do prefixes and draft tokens hit? | Changes in official counters | `server/metrics.go` |
-| How fast did the tensor cores actually work on input, cache hits excluded? | Scheduler cumulative `computed_total` (live), Prometheus `local_compute` counter (fallback) | `server/metrics.go`, `scheduler/kvwatch_v2/scheduler.py` |
-| What do latency distributions look like? | Changes in official histogram sums, counts, buckets | `server/histogram.go` |
-| Which requests hold blocks, share them, or wait? | Engine request table and `KVCacheManager.get_blocks()` | `scheduler/kvwatch_v2/snapshot.py` |
-| How are cache groups and reserved physical bytes laid out? | Engine allocator configuration | `scheduler/kvwatch_v2/snapshot.py` |
-| What is each GPU actually using? | NVIDIA driver via `nvidia-smi` | `server/sources.go` |
-| What changed during the last hour? | Collector's per-engine in-memory history | `server/collector.go`, `web/src/History.tsx` |
+The Compose example pins vLLM 0.34.0. I tested tensor parallelism, prefix
+caching and MTP speculative decoding on four RTX 3060 GPUs. I also checked
+the token counts above on a custom Qwen4 build. The hooks
+use vLLM internals that vary by release. Verify the counters on your build,
+especially with multiple engines.
 
 ## Development
 
-- `web/`: `npm ci`, `npm run dev` (Vite with an API proxy to a running
-  dashboard), `npm test`, `npm run build` (strict TypeScript check plus
-  production bundle).
-- `server/`: `go test ./...` with Go 1.25+. Local run:
-  `WEB_ROOT=../web/dist DASHBOARD_ADDR=:6770 go run .`
-- `scheduler/`: `python3 -m unittest`; the accounting tests run without a GPU
-  or vLLM installation.
-- The multi-stage Docker build runs all three test suites and packages the Go
-  executable plus static assets into the runtime image.
+| Directory | Commands |
+| --- | --- |
+| [web](web/) | `npm ci`, `npm test`, `npm run build`. For development, `npm run dev` proxies API calls to port 6769. |
+| [server](server/) | With Go 1.25+, run `go test ./...`. After building the web bundle, run `WEB_ROOT=../web/dist go run .`. |
+| [scheduler](scheduler/) | `python3 -m unittest` runs the accounting tests without a GPU or vLLM installation. |
 
-With a model running, `checks/live.py` sends a bounded 1,024-token completion
-and checks the live request, physical blocks, official token counter, and the
-return to idle. It reads `VLLM_API_KEY` from the environment; run it when the
-model is idle.
-
-## Compatibility
-
-Verified against vLLM 0.34.0 on four RTX 3060 GPUs with tensor parallelism,
-prefix caching, and MTP speculative decoding: the dashboard sampled live
-request blocks, official token counters, throughput, latency, and speculative
-acceptance, and returned to idle cleanly. vLLM 0.35+ and multi-engine
-deployments require their own verification.
+The [Docker build](Dockerfile) runs the frontend and Go tests. Run the
+Python tests separately. For an end-to-end check on an idle deployment,
+export `VLLM_API_KEY` and run `python3 checks/live.py` from the repository
+root. The [check](checks/live.py) requests a 1,024-token completion and
+verifies live blocks, token counts and the return to idle.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT](LICENSE)

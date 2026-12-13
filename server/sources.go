@@ -67,8 +67,9 @@ type CompletedRequest struct {
 }
 
 type Snapshot struct {
+	StartedNS     int64              `json:"started_ns"`
+	PrefillTokens *int64             `json:"prefill_tokens"`
 	Completed     []CompletedRequest `json:"completed"`
-	ComputedTotal *int64             `json:"computed_total"`
 	Schema        int                `json:"schema"`
 	Time          float64            `json:"time"`
 	Rank          int                `json:"rank"`

@@ -45,7 +45,10 @@ export function PastRequests({
                     <td title={new Date(r.finished * 1000).toLocaleString()}>
                       {new Date(r.finished * 1000).toLocaleTimeString()}
                     </td>
-                    <td>{fmt(r.prompt, 0)}</td>
+                    <td>
+                      {fmt(r.prompt, 0)}
+                      {r.computed != null && <small>{fmt(r.computed, 0)} computed</small>}
+                    </td>
                     <td>{fmt(r.output, 0)}</td>
                     <td>{fmt(r.seconds, 3)} s</td>
                     <td>
@@ -78,9 +81,9 @@ export function PastRequests({
               observed during sampling or just before release, including shared
               blocks. TTFT runs from request arrival to the first output
               token, including queue time. Computed tok/s divides the prompt
-              tokens the GPU actually computed (prefix-cache hits excluded) by
-              the scheduling-to-first-output interval, so it is the true
-              prefill rate for that request. Output tok/s counts tokens after
+              tokens vLLM reports as locally computed by the elapsed time from
+              first scheduling to first output. This interval includes time
+              spent sharing the engine with other requests. Output tok/s counts tokens after
               the first output batch over the remaining decode time. A dash
               means the interval could not be measured.
             </p>

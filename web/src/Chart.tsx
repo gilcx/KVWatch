@@ -10,13 +10,15 @@ const clock = new Intl.DateTimeFormat(undefined, {
 });
 
 export function Chart({
-  points,
+  points: history,
+  interval = false,
   metric,
   label,
   unit,
   color,
 }: {
   points: Point[];
+  interval?: boolean;
   metric: string;
   label: string;
   unit: string;
@@ -32,6 +34,15 @@ export function Chart({
     if (host.current) observer.observe(host.current);
     return () => observer.disconnect();
   }, []);
+  // The first visible timestamp anchors the left edge of the first full interval.
+  const points = interval ? history.slice(1) : history;
+  const total = interval
+    ? points.reduce((sum, point, i) => {
+        const rate = point.values[metric];
+        if (rate == null) return sum;
+        return sum + (rate * (point.time - history[i].time)) / 1000;
+      }, 0)
+    : 0;
   const samples = points.filter((p) => Number.isFinite(p.values[metric]));
   const peak = samples.reduce<Point | undefined>(
     (best, p) => (!best || p.values[metric]! > best.values[metric]! ? p : best),
@@ -49,18 +60,24 @@ export function Chart({
   const right = Math.max(left + 1, width - 8),
     top = 12,
     bottom = 100;
-  const start = points[0]?.time ?? 0,
+  const start = history[0]?.time ?? 0,
     end = points.at(-1)?.time ?? start;
   const x = (time: number) =>
     left + ((time - start) / Math.max(end - start, 1)) * (right - left);
   const y = (value: number) => bottom - (value / axis.max) * (bottom - top);
   let move = true;
   const path = points
-    .map((p) => {
+    .map((p, i) => {
       const value = p.values[metric];
       if (value == null || !Number.isFinite(value)) {
         move = true;
         return "";
+      }
+      if (interval) {
+        const height = y(value);
+        const edge = move ? `M${x(history[i].time)} ${height}` : `V${height}`;
+        move = false;
+        return `${edge}H${x(p.time)}`;
       }
       const command = move ? "M" : "L";
       move = false;
@@ -101,7 +118,9 @@ export function Chart({
   const selected =
     cursor == null || cursor < start || cursor > end
       ? undefined
-      : points.reduce((a, b) =>
+      : interval
+        ? points.find((point) => point.time >= cursor)
+        : points.reduce((a, b) =>
           Math.abs(b.time - cursor) < Math.abs(a.time - cursor) ? b : a,
         );
   const observed = selected ?? points.at(-1);
@@ -241,6 +260,7 @@ export function Chart({
           <small>
             Peak {fmt(peak.values[metric], 3)} {axisUnit} ·{" "}
             {clock.format(peak.time)}
+            {interval && <> · {fmt(total, 0)} tokens in measured intervals</>}
           </small>
         </>
       ) : (
