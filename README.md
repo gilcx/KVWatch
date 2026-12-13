@@ -12,16 +12,17 @@ key-value (KV) cache it occupies along the way.
 
 [Quick start](#quick-start) · [Add to an existing deployment](#add-to-an-existing-deployment) · [How it works](#how-it-works) · [Development](#development)
 
-![KVWatch Overview showing three live requests, per-request history, cache occupancy, draft acceptance and memory allocation on four GPUs](docs/overview.png)
+![KVWatch Overview showing five live requests, per-request history, cache occupancy, draft acceptance and memory allocation on four GPUs](docs/overview.png)
 
-*Overview with sample data. The two rows in Past requests show how much work a repeated prompt can save.*
+*I captured these screenshots while running Qwen4-35B-A3B on four RTX 3060s.
+Of the five active requests above, two share 44 physical KV blocks.*
 
 ## Where did my VRAM go?
 
-In the example above, each GPU has **11.3 of 12 GiB in use**, yet the KV cache
-is only **16.8% full**. Both readings make sense. vLLM reserved 3.16 GiB per
-GPU for the cache, and requests currently occupy 0.53 GiB of that pool.
-Another 2.63 GiB is available for KV blocks even though the driver counts it
+In the example above, each GPU has **11 of 12 GiB in use**, yet the KV cache
+is only **45.9% full**. Both readings make sense. vLLM reserved 3.53 GiB per
+GPU for the cache, and requests currently occupy 1.62 GiB of that pool.
+Another 1.91 GiB is available for KV blocks even though the driver counts it
 as allocated memory.
 
 The **GPU memory** bar breaks down each device's allocation. Hover over a segment
@@ -34,11 +35,18 @@ Open **Diagnostics** to compare utilization, temperature, power and clock speeds
 across GPUs. **Deep Dive** shows how vLLM divides the pool into physical blocks
 and groups layers by cache type.
 
+![Diagnostics showing the VRAM breakdown, utilization, temperature, power and clock speed on four RTX 3060s](docs/gpu-memory.png)
+
+*At 81.8% cache occupancy, each GPU held 2.89 GiB of active KV blocks.
+All four reported 94% utilization, but their temperatures ranged from 47.3 to 67.1 °C.*
+
 ## Watch the prompt go in and the answer come out
 
 ![Diagnostics with green output throughput, purple total input, orange computed input and blue time to first token](docs/throughput.png)
 
-*Diagnostics with sample data. Compare the tall and short orange steps under similar purple input spikes.*
+*Five minutes of live traffic. I sent 37 requests totaling 1,131,512 input
+tokens. The orange chart counted 372,088 locally computed tokens, exactly
+matching the sum in Past requests. Combined output peaked at 602 tok/s.*
 
 Choose a 1, 5, 15 or 60-minute window. Hover over a chart or focus it and use
 the arrow keys to inspect individual samples.
@@ -72,6 +80,12 @@ I checked the area under the graph against vLLM's independent
 
 ## Follow one request
 
+![Live requests showing eight running sequences, two waiting requests and 44 shared blocks on two rows](docs/queue.png)
+
+*I sent ten requests to an engine configured for eight active sequences.
+The last two waited for a slot while the KV cache was 80.5% full.
+All ten finished without a preemption.*
+
 1. In **Overview**, click a live request ID. Check its state, age, prompt and
    output lengths, output limit, preemptions and physical KV blocks per GPU.
    Two requests can share a cached prefix, so adding their individual
@@ -97,8 +111,8 @@ doesn't provide per-request prefill statistics.
 ### Is the drafter pulling its weight?
 
 With speculative decoding enabled, check **Draft acceptance by position**.
-If P1 reads 78% and P3 reads 17%, the model accepted a token in the first
-position on 78% of drafts and in the third position on 17%. Compare those
+In the Overview screenshot, the model accepted the first token on 91.7%
+of drafts and the third on just 1.6%. Compare those
 bars with decode throughput and the drafter's share of VRAM when trying
 different draft lengths.
 
