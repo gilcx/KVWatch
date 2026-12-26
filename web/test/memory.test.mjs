@@ -51,3 +51,61 @@ test("unmatched and sleeping GPUs retain their measured total and free space", (
     assert.equal(parts[0].bytes, device.used_mib * MiB);
   }
 });
+
+const ppEngine = {
+  ...engine,
+  snapshot: {
+    ...engine.snapshot,
+    tp: 2,
+    pp: 2,
+    dp: 1,
+    layout: {
+      ...engine.snapshot.layout,
+      reserved_bytes_per_gpu: 5 * MiB,
+      pipeline_stages: [
+        { pp_rank: 0, reserved_bytes_per_gpu: 5 * MiB },
+        { pp_rank: 1, reserved_bytes_per_gpu: 4 * MiB },
+      ],
+    },
+  },
+};
+
+test("PP GPUs account for the KV allocation of their own stage", () => {
+  const layout = ppEngine.snapshot.layout;
+  const ranked = {
+    ...ppEngine,
+    snapshot: {
+      ...ppEngine.snapshot,
+      layout: {
+        ...layout,
+        workers: { "GPU-b": { ...layout.workers["GPU-b"], pp_rank: 1 } },
+      },
+    },
+  };
+  const { parts } = memorySegments(gpu, ranked, 4);
+  assert.equal(parts.find((part) => part.label === "KV occupied").bytes, MiB);
+  assert.equal(parts.find((part) => part.label === "KV available").bytes, 3 * MiB);
+  assert.equal(parts.find((part) => part.label === "Other GPU usage").bytes, 2 * MiB);
+});
+
+test("unranked PP workers can use a complete set of equal stage allocations", () => {
+  const layout = ppEngine.snapshot.layout;
+  const equalStages = {
+    ...ppEngine,
+    snapshot: {
+      ...ppEngine.snapshot,
+      layout: {
+        ...layout,
+        pipeline_stages: layout.pipeline_stages.map((stage) => ({
+          ...stage,
+          reserved_bytes_per_gpu: 4 * MiB,
+        })),
+      },
+    },
+  };
+  const kv = (device, source) =>
+    memorySegments(device, source, 4).parts.find((part) => part.label === "KV available");
+  assert.equal(kv(gpu, equalStages).bytes, 3 * MiB);
+  assert.equal(kv(gpu, ppEngine), undefined);
+  assert.equal(kv({ ...gpu, uuid: "GPU-other" }, equalStages), undefined);
+});

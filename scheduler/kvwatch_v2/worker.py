@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 
+from vllm.distributed import get_pipeline_model_parallel_rank
 from vllm.platforms import current_platform
 from vllm.v1.worker import gpu_worker
 
@@ -51,6 +52,7 @@ class KVWatchWorker(gpu_worker.Worker):
         try:
             if measurement.size is not None:
                 self.vram_profile["bytes"]["graphs"] = measurement.size
+            self.vram_profile["pp_rank"] = get_pipeline_model_parallel_rank()
             uuid = current_platform.get_device_uuid(self.device.index)
             path = Path(os.environ["KVWATCH_RUN_DIR"]) / f"{self.parallel_config.data_parallel_index}-{uuid}.json"
             temp = path.with_suffix(".tmp")

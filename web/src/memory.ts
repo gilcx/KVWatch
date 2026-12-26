@@ -30,17 +30,26 @@ export function memorySegments(gpu: GPU, engine: Engine, devices: number) {
     add("N-gram workspace", b.ngram_workspace, "#d99840");
     add("CUDA graphs", b.graphs, "#5ec6ad");
   }
-  const kv = snap?.layout.reserved_bytes_per_gpu;
+  let kv: number | null | undefined;
+  if (snap?.pp === 1 && (profile || (snap.dp === 1 && snap.tp === devices))) {
+    kv = snap.layout.reserved_bytes_per_gpu;
+  } else if (snap && profile) {
+    const stages = snap.layout.pipeline_stages ?? [];
+    if (profile.pp_rank != null) {
+      kv = stages.find((stage) => stage.pp_rank === profile.pp_rank)
+        ?.reserved_bytes_per_gpu;
+    } else if (stages.length === snap.pp && stages.length > 0) {
+      // Older worker profiles can use the common size when all stages agree.
+      const reserved = stages[0].reserved_bytes_per_gpu;
+      if (stages.every((stage) => stage.reserved_bytes_per_gpu === reserved))
+        kv = reserved;
+    }
+  }
   const fraction = engine.values.kv_cache_usage_perc;
-  if (
-    snap &&
-    snap.pp === 1 &&
-    (profile || (snap.dp === 1 && snap.tp === devices)) &&
-    kv != null
-  ) {
+  if (kv != null) {
     if (fraction != null && fraction >= 0 && fraction <= 1) {
       add("KV occupied", kv * fraction, "#67b7ff");
-      add("KV available", kv * (1 - fraction), "#67b7ff");
+      add("KV available", kv * (1 - fraction), "#4586ad");
     } else add("KV reserved", kv, "#4586ad");
   }
   let known = parts.reduce((sum, p) => sum + p.bytes, 0);

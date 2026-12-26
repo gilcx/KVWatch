@@ -20,6 +20,7 @@ export interface Group {
   block_tokens: number;
 }
 export interface WorkerProfile {
+  pp_rank?: number;
   bytes: Partial<
     Record<
       | "weights"
@@ -36,6 +37,7 @@ export interface WorkerProfile {
 }
 export interface Layout {
   workers?: Record<string, WorkerProfile>;
+  pipeline_stages?: { pp_rank: number; reserved_bytes_per_gpu: number }[];
   groups: Group[];
   reserved_bytes_per_gpu: number | null;
   bytes_per_block: number | null;

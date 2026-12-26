@@ -23,19 +23,29 @@ def cache_layout(cache):
             "index": index, "kind": kind,
             "layers": layers, "block_tokens": block_tokens,
         })
-    # Tensor descriptors can alias one backing allocation. Delegate its
-    # accounting to vLLM, which owns this version-specific layout.
-    try:
-        from vllm.v1.simple_kv_offload.sizing import gpu_total_bytes
-    except ImportError:
-        reserved = None
+    # All stages share a block count. Each stage's size is already per TP worker.
+    stages = [
+        {"pp_rank": rank, "bytes_per_block": stage.bytes_per_block,
+         "reserved_bytes_per_gpu": config.num_blocks * stage.bytes_per_block}
+        for rank, stage in enumerate(getattr(config, "pipeline_stages", ()))
+    ]
+    if stages:
+        block_bytes = max(stage["bytes_per_block"] for stage in stages)
+        reserved = config.num_blocks * block_bytes
     else:
-        reserved = gpu_total_bytes(config) if config.kv_cache_tensors else None
-    block_bytes = None
-    if reserved and config.num_blocks and reserved % config.num_blocks == 0:
-        block_bytes = reserved // config.num_blocks
+        # Older vLLM tensor descriptors can alias one backing allocation.
+        # Delegate their accounting to vLLM.
+        try:
+            from vllm.v1.simple_kv_offload.sizing import gpu_total_bytes
+        except ImportError:
+            reserved = None
+        else:
+            reserved = gpu_total_bytes(config) if config.kv_cache_tensors else None
+        block_bytes = None
+        if reserved and config.num_blocks and reserved % config.num_blocks == 0:
+            block_bytes = reserved // config.num_blocks
     return {"groups": groups, "reserved_bytes_per_gpu": reserved,
-            "bytes_per_block": block_bytes}
+            "bytes_per_block": block_bytes, "pipeline_stages": stages}
 
 
 def allocation(groups):

@@ -1,6 +1,23 @@
 import unittest
 from types import SimpleNamespace as Obj
-from kvwatch_v2.snapshot import allocation
+from kvwatch_v2.snapshot import allocation, cache_layout
+
+
+class LayoutTest(unittest.TestCase):
+    def test_pipeline_stages_supply_per_gpu_sizes_without_tensor_descriptors(self):
+        for block_sizes in [(32,), (32, 64), (64, 32)]:
+            with self.subTest(block_sizes=block_sizes):
+                layout = cache_layout(Obj(kv_cache_config=Obj(
+                    kv_cache_groups=[], kv_cache_tensors=[], num_blocks=10,
+                    pipeline_stages=tuple(Obj(bytes_per_block=size) for size in block_sizes),
+                )))
+                self.assertEqual(layout["bytes_per_block"], max(block_sizes))
+                self.assertEqual(layout["reserved_bytes_per_gpu"], 10 * max(block_sizes))
+                self.assertEqual(layout["pipeline_stages"], [
+                    {"pp_rank": rank, "bytes_per_block": size,
+                     "reserved_bytes_per_gpu": 10 * size}
+                    for rank, size in enumerate(block_sizes)
+                ])
 
 
 class AllocationTest(unittest.TestCase):
